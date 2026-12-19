@@ -13,6 +13,30 @@ class StartItemsControllerTest < ActionController::TestCase
     assert_equal [racers(:one), racers(:four)], likely_racers.sort
   end
 
+  test "likely racers weights recent races higher via exponential decay" do
+    recent_race = Race.create!(date: Date.new(2017, 9, 20))
+    Result.create!(rank: 1, bib: 11, racer: racers(:two), race: recent_race, group_name: "ALL", time: "00:25:00.0")
+
+    likely_racers = @controller.get_likely_racers(races(:four).id)
+    assert_equal [racers(:two), racers(:one), racers(:three), racers(:four)], likely_racers
+  end
+
+  test "likely racers excludes racers who have not raced in the last 2 years" do
+    inactive_veteran = Racer.create!(
+      first_name: "Inactive",
+      last_name: "Veteran",
+      race_count: 500,
+      longest_streak: 20,
+      current_streak: 5,
+      fav_bib: 99
+    )
+    old_race = Race.create!(date: Date.new(2015, 1, 1))
+    Result.create!(rank: 1, bib: 99, racer: inactive_veteran, race: old_race, group_name: "ALL", time: "00:25:00.0")
+
+    likely_racers = @controller.get_likely_racers(races(:four).id)
+    assert_not_includes likely_racers, inactive_veteran
+  end
+
   test "destroying a start items destroys the record and returns to the race" do
     start_item = start_items(:two)
     delete :destroy, id: start_item.id
