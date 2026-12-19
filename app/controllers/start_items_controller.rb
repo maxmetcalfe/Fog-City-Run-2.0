@@ -98,16 +98,34 @@ class StartItemsController < ApplicationController
   end
 
   # Get a list of likely racers for a race.
-  # Likely racers are the top 12 racers with more than 10 races OR
-  # a current streak of more than 1, excluding those already registered.
+  # Scores racers by time-decayed participation prior to the target race date
+  # using exponential decay with a 60-day half-life over the last 2 years:
+  # SUM(0.5 ^ (days_ago / 60.0)), tie-broken by most recent race date and
+  # lifetime race_count, excluding those already registered.
   def get_likely_racers(race_id)
-    already_registered = StartItem.where(:race_id => race_id).pluck(:racer_id)
-    if already_registered.length > 0
-      likely_racers = Racer.where(["(race_count > ? OR current_streak > ?) AND id not in (?)", 20, 0, already_registered]).order("current_streak DESC, race_count DESC").first(20)
-    else
-      likely_racers = Racer.where(["race_count > ? OR current_streak > ?", 20, 0]).order("current_streak DESC, race_count DESC").first(20)
-    end
-    return likely_racers
+    race = Race.find_by(id: race_id)
+    ref_date = (race&.date || Date.today).to_date
+    lookback_cutoff = ref_date - 730.days
+    already_registered = race_id.present? ? StartItem.where(race_id: race_id).pluck(:racer_id) : []
+
+    recent_appearances = Result
+      .joins(:race)
+      .where("races.date >= ? AND races.date < ?", lookback_cutoff, ref_date)
+      .select("DISTINCT results.racer_id, results.race_id, races.date::date AS race_date")
+
+    score_sql = ActiveRecord::Base.sanitize_sql_array([
+      "SUM(POWER(0.5, GREATEST(0, (?::date - recent_races.race_date)) / 60.0))",
+      ref_date
+    ])
+
+    scope = Racer
+      .joins("INNER JOIN (#{recent_appearances.to_sql}) recent_races ON recent_races.racer_id = racers.id")
+      .group("racers.id")
+      .order(Arel.sql("#{score_sql} DESC, MAX(recent_races.race_date) DESC, COALESCE(racers.race_count, 0) DESC, racers.id ASC"))
+      .limit(20)
+
+    scope = scope.where.not(id: already_registered) if already_registered.any?
+    scope.to_a
   end
 
   private
