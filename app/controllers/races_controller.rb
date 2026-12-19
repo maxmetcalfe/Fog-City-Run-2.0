@@ -112,18 +112,11 @@ class RacesController < ApplicationController
   def save_race
     race = Race.find(params[:id])
 
-    # Update racer info for all racers in this race.
-    race.results.each do |result|
-      update_racer_info(result.racer) if result.racer
-    end
-
-    # Update racer info for all racers in the second most recent race.
-    # This is to make sure racer who may be exiting a streak are updated accordingly.
-    second_race = Race.order("date DESC").second
-    if second_race&.results
-      second_race.results.each do |result|
-        update_racer_info(result.racer) if result.racer
-      end
+    # Update racer info for all racers in this race and anyone with an active
+    # streak so exiting or stale streaks are always recalculated.
+    racer_ids = race.results.pluck(:racer_id) + Racer.where("current_streak > 0").pluck(:id)
+    Racer.where(id: racer_ids.compact.uniq).find_each do |racer|
+      update_racer_info(racer)
     end
 
     race.update(state: 'FINISHED')
