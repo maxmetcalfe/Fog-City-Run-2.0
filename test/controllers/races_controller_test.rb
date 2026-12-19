@@ -42,4 +42,29 @@ class RacesControllerTest < ActionController::TestCase
     assert_select "a[href=?]", race_path(races(:two))
     assert_select "a[href=?]", race_path(races(:four))
   end
+
+  test "save_race recalculates racers in the race and any racers with active streaks" do
+    old_race = Race.create!(date: Date.today - 28.days, state: 'FINISHED')
+    last_week_race = Race.create!(date: Date.today - 7.days, state: 'FINISHED')
+    current_race = Race.create!(date: Date.today, state: 'STOPPED')
+    # Future planned race should not prevent clearing exiting streaks.
+    Race.create!(date: Date.today + 7.days, state: 'PLANNED')
+
+    current_racer = Racer.create!(first_name: "Current", last_name: "Runner", race_count: 0, longest_streak: 0, current_streak: 0, fav_bib: 0)
+    exiting_racer = Racer.create!(first_name: "Exiting", last_name: "Runner", race_count: 1, longest_streak: 1, current_streak: 1, fav_bib: 17)
+    stale_racer = Racer.create!(first_name: "Stale", last_name: "Streak", race_count: 1, longest_streak: 1, current_streak: 1, fav_bib: 10)
+
+    Result.create!(rank: 1, bib: 42, racer: current_racer, race: current_race, group_name: "ALL", time: "00:20:00.0")
+    Result.create!(rank: 1, bib: 17, racer: exiting_racer, race: last_week_race, group_name: "ALL", time: "00:22:00.0")
+    Result.create!(rank: 1, bib: 10, racer: stale_racer, race: old_race, group_name: "ALL", time: "00:25:00.0")
+
+    put :save_race, params: { id: current_race.id }, session: { user_id: users(:marlin).id }
+
+    assert_redirected_to current_race
+    assert_equal 'FINISHED', current_race.reload.state
+    assert_equal 1, current_racer.reload.current_streak
+    assert_equal 1, current_racer.race_count
+    assert_equal 0, exiting_racer.reload.current_streak
+    assert_equal 0, stale_racer.reload.current_streak
+  end
 end
